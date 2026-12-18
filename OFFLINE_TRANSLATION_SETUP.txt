@@ -1,0 +1,19 @@
+WriterNet — OFFLINE TRANSLATION (NO API KEYS)
+
+The original project already had NLLB local translation. This patched copy removes its unofficial Google fallback.
+
+1. Open PowerShell in WriterNet_2_FullStack\backend
+2. Install dependencies (first time only):
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+3. Download the NLLB translation model ONCE (internet required; ~2.4 GB plus cache overhead):
+   .\.venv\Scripts\python.exe -c "from writernet.translate import Translator; Translator().load(); print('Offline translator ready')"
+4. Test translation:
+   .\.venv\Scripts\python.exe -c "from writernet.translate import Translator; print(Translator().translate('Hello, how are you?', 'ta'))"
+5. Run tests:
+   .\.venv\Scripts\python.exe -m pytest tests/test_translate.py -v
+6. Start backend normally using start_backend.bat (from project root).
+
+After the initial download, NLLB translations require no network or API keys.
+If the model download fails, check disk space and connectivity, and rerun step 3.
+The NLLB-200 distilled 600M weights are CC-BY-NC-4.0 (non-commercial).
+This patch addresses translation only; OCR and speech have their own dependencies.

@@ -1,0 +1,1 @@
+Camera captured handwritten text may contain geometric distortions and variations in handwriting style making accurate text reading challenging.

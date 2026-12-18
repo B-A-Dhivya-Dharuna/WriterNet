@@ -1,0 +1,13 @@
+{
+  "selected_version": "v1.1",
+  "architecture": "ResNet18 + 512->256->128 head, L2 normalization",
+  "input_size": [
+    128,
+    512
+  ],
+  "preprocessing": "aspect-preserving white padding, RGB, ImageNet normalization",
+  "cluster_linkage": "average",
+  "cluster_threshold": 0.15,
+  "pair_threshold": 0.10666666666666666,
+  "caveat": "Exploratory test; original test writers previously inspected. No guaranteed accuracy."
+}

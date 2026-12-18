@@ -1,0 +1,18 @@
+{
+  "selected_version": "v1.1",
+  "validation_selected_cluster_threshold": 0.15,
+  "validation_selected_pair_threshold": 0.10666666666666666,
+  "test_images": 744,
+  "test_writers": 66,
+  "clusters": 71,
+  "clustering_precision": 0.6638488314271507,
+  "clustering_recall": 0.6507962300942477,
+  "clustering_F1": 0.6572577336506114,
+  "clustering_ARI": 0.6495319838684124,
+  "clustering_NMI": 0.8759543947802093,
+  "verification_precision": 0.6525774904690866,
+  "verification_recall": 0.6397465063373415,
+  "verification_F1": 0.6460983014687782,
+  "verification_ROC_AUC": 0.981032786122051,
+  "verification_average_precision": 0.6896374184717392
+}

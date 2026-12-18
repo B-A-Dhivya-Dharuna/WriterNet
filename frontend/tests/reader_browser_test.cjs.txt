@@ -1,0 +1,74 @@
+const { chromium } = require('playwright');
+const fs = require('fs');
+const tone = fs.readFileSync('tone.b64','utf8'), words = JSON.parse(fs.readFileSync('words.json','utf8'));
+const css = fs.readFileSync('/home/claude/work/WriterNet_2_FullStack/frontend/src/style.css','utf8');
+let pass=0, fail=0; const ok=(c,m)=>{ (c?pass++:fail++); console.log((c?'PASS ':'FAIL ')+m); };
+(async()=>{
+  const browser = await chromium.launch({ args:['--autoplay-policy=no-user-gesture-required'] });
+  const page = await browser.newPage();
+  const calls = []; let translateMode='ok';
+  await page.route('**/api/**', async route => {
+    const url = route.request().url().split('/api/')[1]; const body = route.request().postDataJSON?.() ?? {}; calls.push([url, body]);
+    const j = (o,s=200)=>route.fulfill({status:s,contentType:'application/json',body:JSON.stringify(o)});
+    if(url==='extract') return j({text:'Camera captured handwritten text.\nSecond line.',lines:[{line:1,text:'Camera captured handwritten text.',confidence:0.91},{line:2,text:'Second line.',confidence:0.62}],model:'microsoft/trocr-base-handwritten',device:'cpu',timings_ms:{segmentation:180,recognition:2100},cached:false,cold_start:false,elapsed_ms:2300});
+    if(url==='translate'){ if(translateMode==='fail') return j({detail:'Translation failed. local model: boom'},503);
+      return j({text: body.target==='hi' ? 'नमस्ते दुनिया' : 'வணக்கம் இது ஒரு கையெழுத்து சோதனை ஆகும்', provider:'local facebook/nllb-200-distilled-600M', cached:false, elapsed_ms:900, source:'en', target:body.target}); }
+    if(url==='speech') return j({audio:'data:audio/wav;base64,'+tone, words, segments:[], duration:6.0, engine:'edge-tts', mode:'word', voice:'ta-IN-PallaviNeural', notice:'Word timings come from the speech engine for this exact audio.', timings_ms:{synthesis:1200,alignment:3}, cached:false, elapsed_ms:1250, lang:body.lang});
+    return j({detail:'nope'},404);
+  });
+  page.on('pageerror',e=>console.log('PAGEERROR',e.message)); page.on('console',m=>{if(m.type()==='error')console.log('CONSOLE',m.text())});
+  await page.route('http://app.test/', r=>r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><style>'+css+'</style><div id="root"></div>'}));
+  await page.goto('http://app.test/');
+  await page.addScriptTag({path:'app.js'});
+  await page.waitForSelector('text=Run full pipeline');
+
+  // 1 extract
+  await page.click('text=Extract text'); await page.waitForFunction(()=>document.querySelector('textarea').value.includes('Camera'));
+  ok(true,'Extract fills editable textarea');
+  // 2 translate to Tamil
+  await page.click('button:has-text("Translate")'); await page.waitForSelector('.rt-translated >> text=வணக்கம்');
+  ok(true,'Translate shows Tamil text'); ok(calls.some(c=>c[0]==='translate'&&c[1].target==='ta'),'translate API called with target=ta');
+  // 3 audio
+  await page.click('text=Generate audio'); await page.waitForSelector('.rt-subs .word');
+  const n = await page.$$eval('.rt-subs .word',e=>e.length); ok(n===6,'6 clickable word buttons rendered ('+n+')');
+  ok((await page.textContent('.rt-sync')).includes('Word-level sync'),'sync badge says word-level (engine timestamps)');
+  ok((await page.$$eval('.rt-est',e=>e.length))===1,'interpolated word is visibly marked');
+  // 4 click word -> seek
+  await page.click('.rt-subs .word[data-i="3"]'); await page.waitForTimeout(150);
+  let t = await page.$eval('audio',a=>a.currentTime);
+  ok(Math.abs(t-1.9)<0.4,'clicking word 4 seeks near its real start 1.9s (currentTime='+t.toFixed(2)+')');
+  ok(await page.$eval('.rt-subs .word[data-i="3"]',e=>e.classList.contains('activeword')),'clicked word is highlighted');
+  // 5 playback sync: highlight == last word with start<=currentTime
+  await page.$eval('audio',a=>{a.currentTime=0;}); await page.click('[aria-label="Play"],[aria-label="Pause"]').catch(()=>{});
+  await page.$eval('audio',a=>{a.currentTime=0; return a.play();});
+  let mism=0, samples=0;
+  for(let k=0;k<14;k++){ await page.waitForTimeout(300);
+    const r = await page.evaluate(()=>{const a=document.querySelector('audio'); const idx=[...document.querySelectorAll('.rt-subs .word')].findIndex(e=>e.classList.contains('activeword')); return {t:a.currentTime,idx,paused:a.paused};});
+    const w=words; let exp=-1; for(let i=0;i<w.length;i++) if(w[i].start<=r.t+0.35) exp=i; // 350ms tolerance for sampling race
+    let lo=-1; for(let i=0;i<w.length;i++) if(w[i].start<=r.t-0.08) lo=i;
+    samples++; if(!(r.idx>=lo && r.idx<=exp)) mism++; }
+  ok(mism===0,'highlight tracked playback clock in '+samples+' samples ('+mism+' mismatches)');
+  await page.$eval('audio',a=>a.pause());
+  // 6 seek bar
+  await page.$eval('[aria-label="Seek"]',(el)=>{const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(el,'4.7'); el.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.waitForTimeout(100); t=await page.$eval('audio',a=>a.currentTime); ok(Math.abs(t-4.7)<0.2,'seek bar moves audio to 4.7s ('+t.toFixed(2)+')');
+  ok(await page.$eval('.rt-subs .word[data-i="5"]',e=>e.classList.contains('activeword')),'highlight follows seek bar to last word');
+  // 7 change language -> auto retranslate, stale audio dropped
+  await page.selectOption('select[aria-label="Target language"]','hi'); await page.waitForSelector('.rt-translated >> text=नमस्ते');
+  ok(calls.filter(c=>c[0]==='translate').pop()[1].target==='hi','changing language re-translated with target=hi automatically');
+  ok(await page.$('.rt-subs')===null && (await page.textContent('.narration')).includes('previous audio was discarded'),'old Tamil audio/subtitles removed after language change');
+  // 8 edit source -> translation invalidated
+  await page.fill('textarea','A brand new sentence typed by the user.');
+  ok(await page.$('.rt-translated >> text=नमस्ते')===null,'editing source text discards old translation');
+  ok((await page.textContent('.rt-stale')).includes('source text changed'),'user is told why (stale notice)');
+  ok((await page.inputValue('textarea')).startsWith('A brand new'),'edited text kept');
+  // 9 translation failure never shows source as translation
+  translateMode='fail'; await page.click('button:has-text("Translate")'); await page.waitForSelector('.error[role=alert]');
+  const tr = await page.textContent('.rt-translated'); ok(!tr.includes('A brand new') && tr.includes('will appear'),'failed translation shows error, NOT the source text');
+  ok((await page.textContent('.error[role=alert]')).includes('Translation failed'),'error message surfaced to user');
+  // 10 full pipeline
+  translateMode='ok'; const before=calls.length; await page.click('text=Run full pipeline'); await page.waitForSelector('.rt-subs .word');
+  ok(calls.slice(before).map(c=>c[0]).join(',')==='translate,speech','full pipeline ran translate -> speech on existing text, in order');
+  ok(await page.evaluate(()=>typeof window.timings.pipeline==='number'),'pipeline wall time reported');
+  console.log(`\n${pass} passed, ${fail} failed`); await browser.close(); process.exit(fail?1:0);
+})().catch(e=>{console.error('ERROR',e);process.exit(2)});
